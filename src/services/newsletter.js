@@ -66,8 +66,12 @@ async function buildNewsletterContent(config, { targetDate } = {}) {
   console.log(`[newsletter] Events: ${events.length}`);
 
   // ── Weather ───────────────────────────────────────────────────
+  // Calendars marked Skip Travel don't move the family's city either
+  const skipTravel = new Set(
+    calendarAccounts.filter(a => a.metadata?.travelLocationExcluded).map(a => a.id)
+  );
   const location = resolveWeatherLocation(
-    events,
+    events.filter(e => !skipTravel.has(e.calendarAccountId)),
     config.default_city || 'Pittsburgh, PA',
     parseFloat(config.default_lat) || 40.4406,
     parseFloat(config.default_lon) || -79.9959,

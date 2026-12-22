@@ -24,6 +24,11 @@ const CITY_COORDS = {
 };
 
 
+// Whole words only, so that "rome" does not match "Jerome" or "Promenade"
+function mentions(text, key) {
+  return new RegExp(`\\b${key}\\b`).test(text);
+}
+
 function resolveWeatherLocation(events, defaultCity, defaultLat, defaultLon) {
   const defaultLocation = { city: defaultCity, lat: defaultLat, lon: defaultLon };
 
@@ -32,7 +37,7 @@ function resolveWeatherLocation(events, defaultCity, defaultLat, defaultLon) {
     if (!e.allDay) continue;
     const text = `${e.title} ${e.location}`.toLowerCase();
     for (const key of Object.keys(CITY_COORDS)) {
-      if (text.includes(key)) {
+      if (mentions(text, key)) {
         console.log(`[location] Matched "${key}" from all-day event: "${e.title}" (location: "${e.location}")`);
         return CITY_COORDS[key];
       }
@@ -44,7 +49,7 @@ function resolveWeatherLocation(events, defaultCity, defaultLat, defaultLon) {
     if (e.allDay) continue;
     const text = `${e.title} ${e.location}`.toLowerCase();
     for (const key of Object.keys(CITY_COORDS)) {
-      if (text.includes(key)) {
+      if (mentions(text, key)) {
         console.log(`[location] Matched "${key}" from timed event: "${e.title}" (location: "${e.location}")`);
         return CITY_COORDS[key];
       }
