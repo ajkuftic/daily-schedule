@@ -80,8 +80,9 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
     const exdateValues = [...block.matchAll(/^EXDATE(?:;[^:]*)?:(.+)$/gm)].map(m => m[1].trim());
 
     // Determine the timezone for this event's DTSTART
-    const eventTzid = getParam('DTSTART', 'TZID') ||
-                      (dtstart.endsWith('Z') ? 'UTC' : defaultTz);
+    const eventTzid = dtstart.endsWith('Z')
+      ? 'UTC'
+      : resolveTz(getParam('DTSTART', 'TZID'), defaultTz);
 
     let rawDate = null;
     let start, end;
@@ -115,8 +116,9 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
         ({ start, end } = occ);
       } else {
         // Non-recurring timed event — pass through; orchestrator filters by date
-        start = parseICalDate(dtstart);
-        end   = dtend ? parseICalDate(dtend) : start;
+        const endTzid = resolveTz(getParam('DTEND', 'TZID'), eventTzid);
+        start = icalToUtc(dtstart, eventTzid);
+        end   = dtend ? icalToUtc(dtend, endTzid) : start;
       }
     }
 
@@ -191,7 +193,14 @@ function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend
 
     const exdates = buildExdateSet(exdateStr, eventTzid);
 
-    const rule = new RRule({ ...RRule.parseString(rruleStr), dtstart: origStart });
+    // Expand in the event's local wall-clock time, so that a 5 PM event stays at
+    // 5 PM on both sides of a daylight saving change. RRule only does UTC maths,
+    // so the wall-clock fields are carried in the UTC slots of each Date.
+    const options = { ...RRule.parseString(rruleStr), dtstart: utcToWall(origStart, eventTzid) };
+    if (options.until && /UNTIL=\d{8}T\d{6}Z/i.test(rruleStr)) {
+      options.until = utcToWall(options.until, eventTzid);
+    }
+    const rule = new RRule(options);
 
     // Search ±1 UTC day around isoDate to safely catch timezone offsets
     const from = new Date(`${isoDate}T00:00:00Z`);
@@ -199,7 +208,8 @@ function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend
     const to = new Date(`${isoDate}T00:00:00Z`);
     to.setUTCDate(to.getUTCDate() + 2);
 
-    for (const occ of rule.between(from, to, true)) {
+    for (const wallOcc of rule.between(from, to, true)) {
+      const occ = wallToUtc(wallOcc, eventTzid);
       // Check the occurrence falls on isoDate in the display timezone
       const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: defaultTz }).format(occ);
       if (localDate !== isoDate) continue;
@@ -215,34 +225,51 @@ function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend
 
 /**
  * Convert an ICS datetime string to a UTC Date, honouring the TZID.
- * For 'Z' suffix or TZID='UTC': parse as UTC.
+ * For a 'Z' suffix: parse as UTC.
  * For local time strings: treat as the given TZID.
  */
 function icalToUtc(str, tzid) {
-  if (str.endsWith('Z') || tzid === 'UTC') return parseICalDate(str);
+  if (str.endsWith('Z')) return parseICalDate(str);
 
-  const y  = parseInt(str.substring(0, 4));
-  const mo = parseInt(str.substring(4, 6)) - 1;
-  const d  = parseInt(str.substring(6, 8));
-  const h  = str.length >= 13 ? parseInt(str.substring(9, 11))  : 0;
-  const mi = str.length >= 13 ? parseInt(str.substring(11, 13)) : 0;
-  const s  = str.length >= 15 ? parseInt(str.substring(13, 15)) : 0;
+  const part = (from, to) => parseInt(str.substring(from, to), 10) || 0;
+  return wallToUtc(new Date(Date.UTC(
+    part(0, 4), part(4, 6) - 1, part(6, 8),
+    part(9, 11), part(11, 13), part(13, 15),
+  )), tzid);
+}
 
-  // Start with the naive UTC interpretation of the local time
-  const approx = new Date(Date.UTC(y, mo, d, h, mi, s));
-
-  // Find what that UTC time looks like in tzid, and compute the correction
-  const fmt   = new Intl.DateTimeFormat('en-US', {
-    timeZone: tzid, hour12: false,
+/** Local time in tzid for a UTC instant, returned in the UTC fields of a Date. */
+function utcToWall(date, tzid) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tzid, hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  const parts  = fmt.formatToParts(approx);
-  const getP   = (t) => parseInt(parts.find(p => p.type === t).value);
-  const gotSec = getP('hour') * 3600 + getP('minute') * 60 + getP('second');
-  const wantSec = h * 3600 + mi * 60 + s;
+  }).formatToParts(date);
+  const get = (t) => parseInt(parts.find(p => p.type === t).value, 10);
+  return new Date(Date.UTC(
+    get('year'), get('month') - 1, get('day'),
+    get('hour'), get('minute'), get('second'),
+  ));
+}
 
-  return new Date(approx.getTime() + (wantSec - gotSec) * 1000);
+/** Inverse of utcToWall: the UTC instant at which tzid shows the given local time. */
+function wallToUtc(wall, tzid) {
+  const offset = (t) => utcToWall(new Date(t), tzid).getTime() - t;
+  const guess  = wall.getTime() - offset(wall.getTime());
+  // Second pass corrects for a DST change between the guess and the real instant
+  return new Date(wall.getTime() - offset(guess));
+}
+
+/** Return tzid if Intl recognises it (Outlook emits names it does not), else fallback. */
+function resolveTz(tzid, fallback) {
+  if (!tzid) return fallback;
+  const name = tzid.replace(/"/g, '');
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name });
+    return name;
+  } catch {
+    return fallback;
+  }
 }
 
 /** Build a Set of excluded date strings (YYYY-MM-DD) from an array of EXDATE property values. */
