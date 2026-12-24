@@ -11,6 +11,7 @@ const { sendIftttEmail }           = require('./ifttt');
 const { buildEmailHTML }           = require('../templates/email');
 const { buildPrintHTML }           = require('../templates/print');
 const { getSeasonalTheme }         = require('./seasonal');
+const { resolveTimezone }          = require('./timezone');
 const db = require('../db/index');
 
 function buildWebhookPayload(template, vars) {
@@ -34,7 +35,7 @@ function buildWebhookPayload(template, vars) {
  * @returns {Promise<{ emailHtml, printHtml, isoDate, dateStr, weather, renderEvents, clothingTip, credentialUpdates }>}
  */
 async function buildNewsletterContent(config, { targetDate } = {}) {
-  const timezone   = config.timezone || 'America/New_York';
+  const timezone   = resolveTimezone(config.timezone);
   const familyName = config.family_name || 'Family';
 
   // ── Determine target date (tomorrow in the user's timezone, or override) ──
