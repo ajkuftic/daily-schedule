@@ -282,13 +282,24 @@ async function sendDailyNewsletter(config, { testEmail, targetDate } = {}) {
   }
 }
 
+/** Minutes in a travel estimate such as "About 1h 30min" or "About 2 hours". */
+function travelMinutes(text) {
+  const t = text.toLowerCase()
+    .replace(/half an hour/g, '30 min')
+    .replace(/an hour and a half/g, '1.5 hours')
+    .replace(/\ban hour/g, '1 hour');
+  const hours = t.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?![a-z])/);
+  const mins  = t.match(/(\d+)\s*min/);
+  if (!hours && !mins) return 30; // unreadable estimate
+  return Math.round((hours ? parseFloat(hours[1]) * 60 : 0) + (mins ? parseInt(mins[1], 10) : 0));
+}
+
 function injectDepartureEvents(events) {
   const result = [];
 
   for (const event of events) {
     if (!event.allDay && event.travelDuration && event.start) {
-      const match   = event.travelDuration.match(/(\d+)\s*min/i);
-      const minutes = (match ? parseInt(match[1], 10) : 30) + 15;
+      const minutes = travelMinutes(event.travelDuration) + 15;
 
       const departureMs   = new Date(event.start).getTime() - minutes * 60 * 1000;
       const departureTime = new Date(departureMs).toISOString();

@@ -17,7 +17,7 @@ router.post('/send-now', async (req, res) => {
     }
     // Run async, respond immediately
     // sendDailyNewsletter handles error logging internally
-    sendDailyNewsletter(config).catch(err => {
+    sendDailyNewsletter(config, { targetDate: req.body?.date }).catch(err => {
       console.error('[api] send-now failed:', err.message);
     });
     res.json({ ok: true, message: 'Newsletter send started' });
@@ -37,7 +37,7 @@ router.post('/send-test', async (req, res) => {
     if (!testEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail)) {
       return res.status(400).json({ error: 'A valid email address is required' });
     }
-    sendDailyNewsletter(config, { testEmail }).catch(err => {
+    sendDailyNewsletter(config, { testEmail, targetDate: req.body.date }).catch(err => {
       console.error('[api] send-test failed:', err.message);
     });
     res.json({ ok: true, message: `Test send started → ${testEmail}` });

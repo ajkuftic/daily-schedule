@@ -98,8 +98,9 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
 
       if (rruleStr) {
         // Recurring all-day: check if isoDate is a valid occurrence
-        if (!isAllDayOccurrence(rawDate, endDate, rruleStr, exdateValues, isoDate)) continue;
-        if (overriddenInstances.has(`${uid}:${isoDate.replace(/-/g, '')}`)) continue;
+        const occurrence = findAllDayOccurrence(rawDate, endDate, rruleStr, exdateValues, isoDate);
+        if (!occurrence) continue;
+        if (overriddenInstances.has(`${uid}:${occurrence.replace(/-/g, '')}`)) continue;
         console.log(`[ics:allday] "${getProp('SUMMARY')}" matched via RRULE — DTSTART=${rawDate} RRULE=${rruleStr}`);
         rawDate = isoDate;
         start   = new Date(`${isoDate}T00:00:00`);
@@ -145,14 +146,15 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
 }
 
 /**
- * Check whether isoDate is a valid occurrence of an all-day recurring event.
+ * Find the occurrence of an all-day recurring event that covers isoDate.
+ * Returns the date that occurrence starts ('YYYY-MM-DD'), or null.
  * @param {string} rawStart - 'YYYY-MM-DD' of DTSTART
  * @param {string} rawEnd   - 'YYYY-MM-DD' of DTEND (exclusive)
  * @param {string} rruleStr - RRULE value, e.g. 'FREQ=WEEKLY;BYDAY=MO'
  * @param {string|null} exdateStr
  * @param {string} isoDate  - 'YYYY-MM-DD' target date
  */
-function isAllDayOccurrence(rawStart, rawEnd, rruleStr, exdateStr, isoDate) {
+function findAllDayOccurrence(rawStart, rawEnd, rruleStr, exdateStr, isoDate) {
   try {
     const dtstart = new Date(`${rawStart}T00:00:00Z`);
 
@@ -171,19 +173,19 @@ function isAllDayOccurrence(rawStart, rawEnd, rruleStr, exdateStr, isoDate) {
     // Build exclusion set
     const exdates = buildExdateSet(exdateStr, 'UTC');
 
-    // Search a ±1-day window around isoDate
-    const from = new Date(`${isoDate}T00:00:00Z`);
-    from.setUTCDate(from.getUTCDate() - 1);
-    const to = new Date(`${isoDate}T00:00:00Z`);
-    to.setUTCDate(to.getUTCDate() + 2);
+    // A multi-day occurrence covering isoDate may have started days earlier
+    const DAY    = 86400000;
+    const target = Date.parse(`${isoDate}T00:00:00Z`);
+    const days   = Math.max(1, Math.round((Date.parse(`${rawEnd}T00:00:00Z`) - dtstart) / DAY));
+    const from   = new Date(target - (days - 1) * DAY);
 
-    for (const occ of rule.between(from, to, true)) {
+    for (const occ of rule.between(from, new Date(target), true)) {
       const occDate = occ.toISOString().substring(0, 10);
-      if (occDate === isoDate && !exdates.has(occDate)) return true;
+      if (!exdates.has(occDate)) return occDate;
     }
-    return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
