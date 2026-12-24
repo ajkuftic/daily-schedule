@@ -104,6 +104,7 @@ app.use((req, res, next) => {
   };
   res.locals.csrfToken  = req.csrfToken ? req.csrfToken() : '';
   res.locals.currentPath = req.path;
+  res.locals.encryptionOff = !db.isEncryptionEnabled();
   next();
 });
 

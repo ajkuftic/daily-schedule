@@ -87,10 +87,13 @@
     </div>
     <div class="form-group">
       <label>Secret / Token <span class="hint">(optional — sent as <code>Authorization: Bearer …</code>)</span></label>
-      <input type="text" name="webhook_distribution_secret"
-        value="<%= config.webhook_distribution_secret || '' %>"
-        placeholder="Leave blank if your endpoint needs no auth"
-        autocomplete="off">
+      <input type="password" name="webhook_distribution_secret"
+        placeholder="<%= config.webhook_distribution_secret ? '••••••••' : 'Leave blank if your endpoint needs no auth' %>"
+        autocomplete="new-password">
+      <% if (config.webhook_distribution_secret) { %>
+        <p class="field-hint">Leave blank to keep the existing secret.</p>
+        <label class="field-hint"><input type="checkbox" name="webhook_distribution_secret_remove" value="1"> Remove the saved secret</label>
+      <% } %>
     </div>
     <div class="callout" style="margin-bottom:16px;">
       <strong>Payload sent:</strong><br>
