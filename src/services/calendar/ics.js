@@ -128,8 +128,8 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
       end:      end.toISOString(),
       timezone: defaultTz,
       rawDate,
-      location: (getProp('LOCATION')    || '').replace(/\\n/g, ' ').replace(/\\,/g, ','),
-      notes:    (getProp('DESCRIPTION') || '').replace(/\\n/g, '\n').replace(/\\,/g, ','),
+      location: (getProp('LOCATION')    || '').replace(/\\n/g, ' ').replace(/\\,/g, ',').replace(/\\;/g, ';'),
+      notes:    (getProp('DESCRIPTION') || '').replace(/\\n/g, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';'),
       allDay:   isAllDay,
       calendar: calendarName,
     });
