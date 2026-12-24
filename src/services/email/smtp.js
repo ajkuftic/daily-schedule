@@ -32,7 +32,7 @@ async function sendSMTP({ credentials, to, subject, htmlBody, textBody, fromName
   const from = credentials.from || credentials.user;
 
   const info = await transport.sendMail({
-    from:        `"${fromName}" <${from}>`,
+    from:        { name: fromName, address: from },
     to,
     cc,
     subject,

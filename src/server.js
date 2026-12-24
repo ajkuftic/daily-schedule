@@ -45,14 +45,21 @@ const isProduction = process.env.NODE_ENV === 'production';
 // ── STARTUP VALIDATION ────────────────────────────────────────
 if (isProduction) {
   const secret = process.env.SESSION_SECRET;
-  if (!secret || secret === 'change-me') {
+  // Values published in this repo, so anyone can forge cookies signed with them
+  const PLACEHOLDERS = ['change-me', 'change-me-in-production', 'change-me-to-a-random-secret'];
+  if (!secret || PLACEHOLDERS.includes(secret)) {
     console.error('FATAL: SESSION_SECRET must be set to a strong random value in production. Refusing to start.');
     process.exit(1);
   }
 }
 
-// Trust reverse-proxy headers (X-Forwarded-Proto, etc.) so req.secure is correct
-app.set('trust proxy', 1);
+// Only trust X-Forwarded-* headers when told there is a reverse proxy in front.
+// Otherwise any client can spoof its IP and get around the login rate limit.
+// TRUST_PROXY is a hop count (usually 1) or a comma-separated list of proxy IPs/subnets.
+const trustProxy = (process.env.TRUST_PROXY || '').trim();
+if (trustProxy && !['0', 'false'].includes(trustProxy)) {
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
 
 app.use(session({
   store:  new BetterSqliteStore(require('./db/index').db),
