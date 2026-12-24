@@ -36,20 +36,22 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n');
 
-  const vevents = normalized.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) || [];
+  // VALARM blocks carry their own DESCRIPTION/SUMMARY, which are not the event's
+  const vevents = (normalized.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) || [])
+    .map(block => block.replace(/BEGIN:VALARM[\s\S]*?END:VALARM/g, ''));
 
-  // Pre-pass: any VEVENT with a RECURRENCE-ID is an override of a specific instance.
-  // Collect all of them so we can suppress the corresponding RRULE-generated occurrence.
-  // - STATUS:CONFIRMED overrides → suppress RRULE expansion (the override VEVENT itself is the real event)
-  // - STATUS:CANCELLED overrides → suppress RRULE expansion AND skip the VEVENT entirely
-  const overriddenInstances = new Set(); // "uid:YYYY-MM-DD"
+  // Pre-pass: any VEVENT with a RECURRENCE-ID replaces (moved) or removes
+  // (cancelled) one instance of a series, so the RRULE must not generate it too.
+  // Timed instances are matched by the instant they were originally due, because
+  // RECURRENCE-ID may be written in UTC or another zone than the series uses.
+  const overriddenInstances = new Set(); // "uid:epochMillis" or "uid:YYYYMMDD"
   for (const block of vevents) {
-    const getP = (key) => { const m = block.match(new RegExp(`^${key}(?:;[^:]*)?:(.+)$`, 'm')); return m ? m[1].trim() : null; };
-    const uid   = getP('UID');
-    const recId = getP('RECURRENCE-ID');
+    const uid = block.match(/^UID(?:;[^:]*)?:(.+)$/m)?.[1]?.trim();
+    const [, params, recId] = block.match(/^RECURRENCE-ID((?:;[^:]*)?):(.+)$/m) || [];
     if (!uid || !recId) continue;
-    const ds = recId.replace(/T.*/, ''); // YYYYMMDD portion
-    overriddenInstances.add(`${uid}:${ds.substring(0,4)}-${ds.substring(4,6)}-${ds.substring(6,8)}`);
+    const value = recId.trim();
+    const tzid  = resolveTz(params.match(/TZID=([^;:]+)/)?.[1], defaultTz);
+    overriddenInstances.add(`${uid}:${/^\d{8}$/.test(value) ? value : icalToUtc(value, tzid).getTime()}`);
   }
 
   for (const block of vevents) {
@@ -100,7 +102,7 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
         let occStart = null;
         for (let back = 0; back < span && !occStart; back++) {
           const day = addDays(isoDate, -back);
-          if (day < rawDate || overriddenInstances.has(`${uid}:${day}`)) continue;
+          if (day < rawDate || overriddenInstances.has(`${uid}:${day.replace(/-/g, '')}`)) continue;
           if (isAllDayOccurrence(rawDate, rruleStr, exdateValues, day)) occStart = day;
         }
         if (!occStart) continue;
@@ -118,9 +120,11 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
     } else {
       if (rruleStr) {
         // Recurring timed event: find the single occurrence on isoDate
-        const occ = getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateValues, dtend, isoDate, defaultTz);
+        const isOverridden = (occ) =>
+          overriddenInstances.has(`${uid}:${occ.getTime()}`) ||
+          overriddenInstances.has(`${uid}:${utcToWall(occ, eventTzid).toISOString().substring(0, 10).replace(/-/g, '')}`);
+        const occ = getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateValues, dtend, isoDate, defaultTz, isOverridden);
         if (!occ) continue;
-        if (overriddenInstances.has(`${uid}:${isoDate}`)) continue;
         ({ start, end } = occ);
       } else {
         // Non-recurring timed event — pass through; orchestrator filters by date
@@ -209,7 +213,7 @@ function isAllDayOccurrence(rawStart, rruleStr, exdateStr, isoDate) {
  * Find the single occurrence of a recurring timed event that falls on isoDate
  * (interpreted in defaultTz). Returns { start, end } as Date objects or null.
  */
-function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend, isoDate, defaultTz) {
+function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend, isoDate, defaultTz, isOverridden) {
   try {
     const origStart  = icalToUtc(dtstart, eventTzid);
     const origEnd    = dtend ? icalToUtc(dtend, eventTzid) : null;
@@ -238,6 +242,7 @@ function getTimedOccurrenceOnDate(dtstart, eventTzid, rruleStr, exdateStr, dtend
       const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: defaultTz }).format(occ);
       if (localDate !== isoDate) continue;
       if (exdates.has(occ.toISOString().substring(0, 10))) continue;
+      if (isOverridden(occ)) continue;
       return { start: occ, end: new Date(occ.getTime() + durationMs) };
     }
     return null;
@@ -317,4 +322,4 @@ function parseICalDate(str) {
   );
 }
 
-module.exports = { fetchICSEvents };
+module.exports = { fetchICSEvents, parseICS };
