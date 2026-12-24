@@ -2,6 +2,7 @@
 
 const { fetchCalDAVEvents } = require('./caldav');
 const { fetchICSEvents }    = require('./ics');
+const { resolveTimezone }   = require('../timezone');
 
 function applyAccountFilters(events, account) {
   const meta = account.metadata || {};
@@ -68,7 +69,7 @@ async function fetchAllEvents(accounts, dayStart, dayEnd, isoDate, defaultTz) {
         if (seen.has(key)) continue;
         seen.add(key);
         const displayTz = account.metadata?.displayTimezone;
-        allEvents.push({ ...e, calendarAccountId: account.id, ...(displayTz ? { timezone: displayTz } : {}) });
+        allEvents.push({ ...e, calendarAccountId: account.id, ...(displayTz ? { timezone: resolveTimezone(displayTz, defaultTz) } : {}) });
       }
     } catch (err) {
       console.error(`[calendar] Error fetching account ${account.id} (${account.provider}):`, err.message);

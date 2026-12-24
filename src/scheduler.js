@@ -3,6 +3,7 @@
 const cron = require('node-cron');
 const db   = require('./db/index');
 const { sendDailyNewsletter } = require('./services/newsletter');
+const { resolveTimezone } = require('./services/timezone');
 
 let currentTask = null;
 
@@ -12,7 +13,7 @@ function startScheduler() {
 
 /**
  * (Re-)read the schedule from config and (re-)register the cron task.
- * Call this after the user changes the schedule hour in the setup UI.
+ * Call this after the user changes the send time or timezone in the setup UI.
  */
 function reschedule() {
   if (currentTask) {
@@ -23,7 +24,7 @@ function reschedule() {
   const config   = db.getAllConfig();
   const hour     = parseInt(config.schedule_hour   ?? 7, 10);
   const minute   = parseInt(config.schedule_minute ?? 0, 10);
-  const timezone = config.timezone || 'America/New_York';
+  const timezone = resolveTimezone(config.timezone);
 
   if (!config.setup_complete) {
     console.log('[scheduler] Setup not complete — scheduler not started');

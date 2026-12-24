@@ -8,6 +8,8 @@ const nodemailer = require('nodemailer');
 const { DAVClient } = require('tsdav');
 const db         = require('../db/index');
 const { reschedule } = require('../scheduler');
+const { tomorrowIn } = require('../services/dates');
+const { isValidTimezone, resolveTimezone } = require('../services/timezone');
 const { validateCsrf } = require('../middleware/csrf');
 
 const DATA_DIR    = process.env.DATA_DIR || path.join(__dirname, '../../data');
@@ -31,6 +33,13 @@ const logoUpload = multer({
 const router = express.Router();
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+
+/** Trimmed per-calendar timezone, or undefined when left blank. Throws if unknown. */
+function parseDisplayTimezone(value) {
+  const tz = (value || '').trim();
+  if (tz && !isValidTimezone(tz)) throw new Error(`Unknown timezone "${tz}" — use a name like America/Chicago`);
+  return tz || undefined;
+}
 
 function errRedirect(res, url, err) {
   const msg = encodeURIComponent((err && err.message) || String(err));
@@ -63,7 +72,8 @@ router.get('/', (req, res) => {
   const calendars    = db.getCalendarAccounts();
   const emailAccount = db.getEmailAccount();
   const recipients   = db.getRecipients();
-  res.render('index', { config, logs, calendars, emailAccount, recipients, flash: req.query });
+  const defaultDate  = tomorrowIn(resolveTimezone(config.timezone));
+  res.render('index', { config, logs, calendars, emailAccount, recipients, defaultDate, flash: req.query });
 });
 
 // ── FAMILY / GENERAL SETTINGS ─────────────────────────────────
@@ -76,15 +86,18 @@ router.post('/family', (req, res) => {
   try {
     const { family_name, from_name, timezone, default_city, default_lat, default_lon, home_address, alert_email } = req.body;
     if (!family_name) throw new Error('Family name is required');
-    if (!timezone)    throw new Error('Timezone is required');
+    const tz = (timezone || '').trim();
+    if (!tz)                  throw new Error('Timezone is required');
+    if (!isValidTimezone(tz)) throw new Error(`Unknown timezone "${tz}" — use a name like America/Chicago`);
     db.setConfig('family_name',  family_name);
     db.setConfig('from_name',    from_name || `The Daily ${family_name}`);
-    db.setConfig('timezone',     timezone);
+    db.setConfig('timezone',     tz);
     db.setConfig('default_city', default_city);
     db.setConfig('default_lat',  default_lat);
     db.setConfig('default_lon',  default_lon);
     db.setConfig('home_address', home_address || '');
     db.setConfig('alert_email',  alert_email || '');
+    reschedule(); // the send time is in the family timezone
     res.redirect('/setup/family?saved=1');
   } catch (err) {
     errRedirect(res, '/setup/family', err);
@@ -155,13 +168,19 @@ router.post('/calendars/caldav-pick', (req, res) => {
   // Get existing account for metadata merge (edit mode)
   const existingAccount = accountId ? db.getCalendarAccount(accountId) : null;
   const baseMeta = (existingAccount && existingAccount.metadata) || {};
+  let displayTimezone;
+  try {
+    displayTimezone = parseDisplayTimezone(req.body.display_timezone);
+  } catch (err) {
+    return errRedirect(res, accountId ? `/setup/calendars/${accountId}/edit` : '/setup/calendars/caldav-pick', err);
+  }
   const newMeta = {
     ...baseMeta,
     displayName:     name,
     calendarUrls:    selectedUrls,
     skipAllDay:      req.body.skip_all_day === '1',
     filterKeywords:  (req.body.filter_keywords || '').split('\n').map(s => s.trim()).filter(Boolean),
-    displayTimezone: (req.body.display_timezone || '').trim() || undefined,
+    displayTimezone,
   };
   db.upsertCalendarAccount({
     id:          accountId,
@@ -247,12 +266,12 @@ router.post('/calendars/:id/edit', (req, res) => {
       ...(account.metadata || {}),
       skipAllDay:      req.body.skip_all_day === '1',
       filterKeywords:  (req.body.filter_keywords || '').split('\n').map(s => s.trim()).filter(Boolean),
-      displayTimezone: (req.body.display_timezone || '').trim() || undefined,
+      displayTimezone: parseDisplayTimezone(req.body.display_timezone),
     };
     db.upsertCalendarAccount({ ...account, name: newName, metadata: newMeta });
     res.redirect('/setup/calendars?saved=edited');
   } catch (err) {
-    errRedirect(res, '/setup/calendars', err);
+    errRedirect(res, `/setup/calendars/${parseInt(req.params.id, 10)}/edit`, err);
   }
 });
 

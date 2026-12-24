@@ -10,8 +10,11 @@ const TIMEOUT = 30_000; // 30 s per attempt
 
 const DEFAULT_BLURB_INSTRUCTION = `A 1-2 sentence blurb about the event itself. Friendly and warm, specific and helpful. Do NOT start with the event name. Do NOT use quotes. Under 40 words.`;
 
-function blurbCacheKey(event, isoDate) {
-  return crypto.createHash('sha256').update(`${event.title}|${event.start}|${isoDate}`).digest('hex');
+// Everything that changes the cached result belongs in the key, so that a new
+// event location, travel origin or Maps key is picked up on the next run.
+function blurbCacheKey(event, isoDate, travelInputs) {
+  const parts = [event.title, event.start, isoDate, !!event.notes?.trim(), ...travelInputs];
+  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
 async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
@@ -68,19 +71,30 @@ async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
   for (let i = 0; i < timedEvents.length; i++) {
     const event = timedEvents[i];
 
-    if (event.notes?.trim()) continue;
+    // A description stands in for the blurb, but the event still needs travel time
+    const hasNotes = !!event.notes?.trim();
 
     const isGenericLogistics = /^(breakfast|lunch|dinner|sleep|wake up|pack|unpack|laundry)$/i.test(event.title.trim());
     if (isGenericLogistics && !event.location) continue;
 
+    const prevEvent       = i > 0 ? timedEvents[i - 1] : null;
+    const prevUsable      = prevEvent && prevEvent.location && !travelExcludedAccountIds.has(prevEvent.calendarAccountId);
+    const prevLocation    = prevUsable ? prevEvent.location : baseLocation;
+    const needsTravel     = config.travel_enabled !== '0' && event.location && prevLocation && event.location !== prevLocation;
+
+    if (hasNotes && !needsTravel) continue;
+
+    const cacheKey = isoDate && blurbCacheKey(event, isoDate,
+      needsTravel ? [prevLocation, event.location, mapsApiKey] : [event.location]);
+
     // Check cache first
-    if (isoDate) {
-      const cacheKey = blurbCacheKey(event, isoDate);
+    if (cacheKey) {
       const cached = db.getBlurbCache(cacheKey);
       if (cached) {
         if (cached.blurb) event.generatedBlurb = cached.blurb;
         if (cached.travel) {
-          event.travelDuration = cached.travel;
+          event.travelDuration     = cached.travel;
+          event.travelFromLocation = prevLocation;
         }
         if (config.blurbs_debug === '1') {
           console.log(`[blurb:debug] Cache hit for "${event.title}"`);
@@ -91,10 +105,6 @@ async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
 
     const timeStr         = formatTime(event.start, event.timezone) + ' – ' + formatTime(event.end, event.timezone);
     const locationContext = event.location ? `Location: ${event.location}` : `City context: ${city}`;
-    const prevEvent       = i > 0 ? timedEvents[i - 1] : null;
-    const prevUsable      = prevEvent && prevEvent.location && !travelExcludedAccountIds.has(prevEvent.calendarAccountId);
-    const prevLocation    = prevUsable ? prevEvent.location : baseLocation;
-    const needsTravel     = config.travel_enabled !== '0' && event.location && prevLocation && event.location !== prevLocation;
 
     // Try Google Maps first for travel duration
     let mapsDuration = null;
@@ -115,7 +125,12 @@ async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
         + `Examples: 'About 20 minutes', 'Allow 30 minutes', 'About 45 min by metro'. `
         + `If no meaningful travel info applies, leave part 2 completely empty.\n\n`;
 
-    const prompt = `You are writing content for a family daily itinerary newsletter. `
+    const prompt = hasNotes
+      ? `Give a driving travel time estimate from the previous location to the event location. `
+        + `Reply with JUST the estimate, such as 'About 20 minutes', or NONE if you cannot tell.\n\n`
+        + `Previous location: ${prevLocation}\n`
+        + `${locationContext}`
+      : `You are writing content for a family daily itinerary newsletter. `
       + `For this event, write two things separated by the exact string '---TRAVEL---':\n\n`
       + `1. ${blurbInstruction}\n\n`
       + travelInstruction
@@ -131,18 +146,23 @@ async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
       console.log(`[blurb:debug] ── "${event.title}" ──\nPrompt:\n${prompt}`);
     }
 
-    const raw = await callWithRetry(client, prompt);
-    if (!raw) continue;
+    // Claude is not needed when Maps has answered and there is no blurb to write
+    const raw = hasNotes && mapsDuration ? '' : await callWithRetry(client, prompt);
+    if (raw === null) continue;
 
-    if (config.blurbs_debug === '1') {
+    if (raw && config.blurbs_debug === '1') {
       console.log(`[blurb:debug] Raw response: ${raw}`);
     }
 
     const parts = raw.split('---TRAVEL---');
-    event.generatedBlurb = parts[0].trim();
+    if (!hasNotes) {
+      if (!raw) continue;
+      event.generatedBlurb = parts[0].trim();
+    }
 
     // Prefer Maps duration; fall back to Claude's estimate
-    const duration = mapsDuration || (parts[1] || '').trim();
+    const estimate = (hasNotes ? raw : parts[1] || '').trim();
+    const duration = mapsDuration || (hasNotes && !/\d/.test(estimate) ? '' : estimate);
 
     if (config.blurbs_debug === '1') {
       console.log(`[blurb:debug] Blurb: "${event.generatedBlurb}" | Travel: "${duration || '(none)'}"`);
@@ -153,8 +173,7 @@ async function enrichEventsWithBlurbs(events, city, dateStr, apiKey, isoDate) {
     }
 
     // Cache the result
-    if (isoDate) {
-      const cacheKey = blurbCacheKey(event, isoDate);
+    if (cacheKey) {
       db.setBlurbCache(cacheKey, event.generatedBlurb || '', duration || '');
     }
   }
