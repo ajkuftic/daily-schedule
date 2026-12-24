@@ -19,9 +19,9 @@
 
 <% if (config.setup_complete) { %>
 <div class="action-bar">
-  <input type="date" id="previewDate"
+  <input type="date" id="previewDate" value="<%= defaultDate %>"
     style="padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:14px;background:var(--white);"
-    title="Preview date (defaults to tomorrow)">
+    title="Date to preview or send (defaults to tomorrow)">
   <button class="btn btn-primary" id="sendNowBtn">Send Now</button>
   <button class="btn btn-ghost" id="testSendBtn">Test Send…</button>
   <a href="#" target="_blank" class="btn btn-ghost" id="previewBtn">Preview</a>
@@ -165,10 +165,7 @@ if (schedEl) {
 (function () {
   const dateInput = document.getElementById('previewDate');
   if (!dateInput) return;
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const iso = tomorrow.toISOString().substring(0, 10);
-  dateInput.value = iso;
+  const iso = dateInput.defaultValue; // tomorrow in the family's timezone, set by the server
 
   function previewUrl(view) {
     const date = dateInput.value || iso;
@@ -187,10 +184,14 @@ if (schedEl) {
   updateLinks();
 })();
 
+// The date shown in the Send Now preview, so that Confirm sends what was previewed
+let sendNowDate = '';
+
 document.getElementById('sendNowBtn')?.addEventListener('click', () => {
   const panel = document.getElementById('sendPreviewPanel');
   const dateVal = document.getElementById('previewDate').value;
   const iframe = document.getElementById('sendPreviewIframe');
+  sendNowDate = dateVal;
   iframe.src = '/api/preview?view=email&date=' + (dateVal || '');
   panel.style.display = '';
 });
@@ -204,7 +205,11 @@ document.getElementById('sendPreviewConfirm')?.addEventListener('click', async (
   btn.disabled = true;
   btn.textContent = 'Sending…';
   try {
-    const res  = await fetch('/api/send-now', { method: 'POST', headers: { 'x-csrf-token': getCsrfToken() } });
+    const res  = await fetch('/api/send-now', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfToken() },
+      body:    JSON.stringify({ date: sendNowDate }),
+    });
     const data = await res.json();
     document.getElementById('sendPreviewPanel').style.display = 'none';
     btn.textContent = data.ok ? 'Started!' : 'Error';
@@ -235,7 +240,7 @@ document.getElementById('testSendConfirmBtn')?.addEventListener('click', async (
     const res  = await fetch('/api/send-test', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfToken() },
-      body:    JSON.stringify({ email }),
+      body:    JSON.stringify({ email, date: document.getElementById('previewDate').value }),
     });
     const data = await res.json();
     result.style.display = '';

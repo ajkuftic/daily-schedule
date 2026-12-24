@@ -89,17 +89,25 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
 
     if (isAllDay) {
       rawDate = `${dtstart.substring(0,4)}-${dtstart.substring(4,6)}-${dtstart.substring(6,8)}`;
-      const endStr  = dtend || dtstart;
-      const endDate = `${endStr.substring(0,4)}-${endStr.substring(4,6)}-${endStr.substring(6,8)}`;
+      // DTEND is exclusive. Without one the event lasts DURATION, or else one day.
+      let endDate = dtend && `${dtend.substring(0,4)}-${dtend.substring(4,6)}-${dtend.substring(6,8)}`;
+      if (!endDate || endDate <= rawDate) endDate = addDays(rawDate, durationDays(getProp('DURATION')));
 
       if (rruleStr) {
-        // Recurring all-day: check if isoDate is a valid occurrence
-        if (!isAllDayOccurrence(rawDate, endDate, rruleStr, exdateValues, isoDate)) continue;
-        if (overriddenInstances.has(`${uid}:${isoDate}`)) continue;
+        // Recurring all-day: find an occurrence that covers isoDate. A multi-day
+        // one may have started on an earlier day.
+        const span = daysBetween(rawDate, endDate);
+        let occStart = null;
+        for (let back = 0; back < span && !occStart; back++) {
+          const day = addDays(isoDate, -back);
+          if (day < rawDate || overriddenInstances.has(`${uid}:${day}`)) continue;
+          if (isAllDayOccurrence(rawDate, rruleStr, exdateValues, day)) occStart = day;
+        }
+        if (!occStart) continue;
         console.log(`[ics:allday] "${getProp('SUMMARY')}" matched via RRULE — DTSTART=${rawDate} RRULE=${rruleStr}`);
-        rawDate = isoDate;
-        start   = new Date(`${isoDate}T00:00:00`);
-        end     = new Date(`${isoDate}T00:00:00`);
+        rawDate = occStart;
+        start   = new Date(`${occStart}T00:00:00`);
+        end     = new Date(`${addDays(occStart, span)}T00:00:00`);
       } else {
         // Single / multi-day: include if isoDate falls within [rawDate, endDate)
         if (isoDate < rawDate || isoDate >= endDate) continue;
@@ -138,15 +146,31 @@ function parseICS(icsText, isoDate, defaultTz, calendarName) {
   return events;
 }
 
+/** Shift a 'YYYY-MM-DD' date by a number of days. */
+function addDays(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().substring(0, 10);
+}
+
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/** Whole days in an all-day DURATION such as 'P3D' or 'P1W'; 1 if absent. */
+function durationDays(duration) {
+  const m = duration?.match(/^\+?P(?:(\d+)W)?(?:(\d+)D)?/);
+  return (parseInt(m?.[1] || 0, 10) * 7 + parseInt(m?.[2] || 0, 10)) || 1;
+}
+
 /**
  * Check whether isoDate is a valid occurrence of an all-day recurring event.
  * @param {string} rawStart - 'YYYY-MM-DD' of DTSTART
- * @param {string} rawEnd   - 'YYYY-MM-DD' of DTEND (exclusive)
  * @param {string} rruleStr - RRULE value, e.g. 'FREQ=WEEKLY;BYDAY=MO'
  * @param {string|null} exdateStr
  * @param {string} isoDate  - 'YYYY-MM-DD' target date
  */
-function isAllDayOccurrence(rawStart, rawEnd, rruleStr, exdateStr, isoDate) {
+function isAllDayOccurrence(rawStart, rruleStr, exdateStr, isoDate) {
   try {
     const dtstart = new Date(`${rawStart}T00:00:00Z`);
 

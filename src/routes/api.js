@@ -5,6 +5,7 @@ const db      = require('../db/index');
 const { sendDailyNewsletter, buildNewsletterContent } = require('../services/newsletter');
 const { sendIftttEmail } = require('../services/ifttt');
 const { reschedule }          = require('../scheduler');
+const { isIsoDate }           = require('../services/dates');
 
 const router = express.Router();
 
@@ -15,9 +16,13 @@ router.post('/send-now', async (req, res) => {
     if (!config.setup_complete) {
       return res.status(400).json({ error: 'Setup not complete' });
     }
+    const targetDate = req.body?.date || undefined; // empty means tomorrow
+    if (targetDate && !isIsoDate(targetDate)) {
+      return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+    }
     // Run async, respond immediately
     // sendDailyNewsletter handles error logging internally
-    sendDailyNewsletter(config).catch(err => {
+    sendDailyNewsletter(config, { targetDate }).catch(err => {
       console.error('[api] send-now failed:', err.message);
     });
     res.json({ ok: true, message: 'Newsletter send started' });
@@ -37,7 +42,11 @@ router.post('/send-test', async (req, res) => {
     if (!testEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail)) {
       return res.status(400).json({ error: 'A valid email address is required' });
     }
-    sendDailyNewsletter(config, { testEmail }).catch(err => {
+    const targetDate = req.body.date || undefined;
+    if (targetDate && !isIsoDate(targetDate)) {
+      return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+    }
+    sendDailyNewsletter(config, { testEmail, targetDate }).catch(err => {
       console.error('[api] send-test failed:', err.message);
     });
     res.json({ ok: true, message: `Test send started → ${testEmail}` });

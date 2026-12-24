@@ -11,6 +11,7 @@ const { sendIftttEmail }           = require('./ifttt');
 const { buildEmailHTML }           = require('../templates/email');
 const { buildPrintHTML }           = require('../templates/print');
 const { getSeasonalTheme }         = require('./seasonal');
+const { tomorrowIn }               = require('./dates');
 const db = require('../db/index');
 
 function buildWebhookPayload(template, vars) {
@@ -42,10 +43,7 @@ async function buildNewsletterContent(config, { targetDate } = {}) {
   if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
     isoDate = targetDate;
   } else {
-    const now       = new Date();
-    const todayStr  = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
-    const [y, m, d] = todayStr.split('-').map(Number);
-    isoDate = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().substring(0, 10);
+    isoDate = tomorrowIn(timezone);
   }
   const nextD = new Date(`${isoDate}T12:00:00Z`);
   const dateStr   = new Intl.DateTimeFormat('en-US', {
@@ -281,13 +279,20 @@ async function sendDailyNewsletter(config, { testEmail, targetDate } = {}) {
   }
 }
 
+/** Minutes in a duration such as "About 1h 30min", "About 2 hours" or "Allow 45 minutes". */
+function parseDurationMinutes(text) {
+  const hours   = text.match(/(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?(?![a-z])/i);
+  const minutes = text.match(/(\d+)\s*min/i);
+  if (!hours && !minutes) return null;
+  return Math.round(parseFloat(hours?.[1] || 0) * 60) + parseInt(minutes?.[1] || 0, 10);
+}
+
 function injectDepartureEvents(events) {
   const result = [];
 
   for (const event of events) {
     if (!event.allDay && event.travelDuration && event.start) {
-      const match   = event.travelDuration.match(/(\d+)\s*min/i);
-      const minutes = (match ? parseInt(match[1], 10) : 30) + 15;
+      const minutes = (parseDurationMinutes(event.travelDuration) ?? 30) + 15;
 
       const departureMs   = new Date(event.start).getTime() - minutes * 60 * 1000;
       const departureTime = new Date(departureMs).toISOString();
@@ -309,7 +314,11 @@ function injectDepartureEvents(events) {
     result.push(event);
   }
 
-  return result;
+  // A long drive can put a reminder ahead of earlier events, so re-order by time
+  return result.sort((a, b) => {
+    if (a.allDay || b.allDay) return Number(b.allDay) - Number(a.allDay);
+    return new Date(a.start) - new Date(b.start);
+  });
 }
 
 module.exports = { sendDailyNewsletter, buildNewsletterContent };

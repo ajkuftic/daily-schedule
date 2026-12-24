@@ -8,6 +8,7 @@ const nodemailer = require('nodemailer');
 const { DAVClient } = require('tsdav');
 const db         = require('../db/index');
 const { reschedule } = require('../scheduler');
+const { tomorrowIn } = require('../services/dates');
 const { validateCsrf } = require('../middleware/csrf');
 
 const DATA_DIR    = process.env.DATA_DIR || path.join(__dirname, '../../data');
@@ -63,7 +64,8 @@ router.get('/', (req, res) => {
   const calendars    = db.getCalendarAccounts();
   const emailAccount = db.getEmailAccount();
   const recipients   = db.getRecipients();
-  res.render('index', { config, logs, calendars, emailAccount, recipients, flash: req.query });
+  const defaultDate  = tomorrowIn(config.timezone || 'America/New_York');
+  res.render('index', { config, logs, calendars, emailAccount, recipients, defaultDate, flash: req.query });
 });
 
 // ── FAMILY / GENERAL SETTINGS ─────────────────────────────────
