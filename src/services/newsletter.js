@@ -11,6 +11,7 @@ const { sendIftttEmail }           = require('./ifttt');
 const { buildEmailHTML }           = require('../templates/email');
 const { buildPrintHTML }           = require('../templates/print');
 const { getSeasonalTheme }         = require('./seasonal');
+const { escapeHtml }               = require('../templates/escape');
 const db = require('../db/index');
 
 function buildWebhookPayload(template, vars) {
@@ -132,7 +133,7 @@ async function sendFailureAlert(config, errorMessage) {
       emailAccount,
       to: alertEmail,
       subject: `[Daily Schedule] Send failed`,
-      htmlBody: `<p>The daily newsletter failed to send.</p><pre>${errorMessage}</pre>`,
+      htmlBody: `<p>The daily newsletter failed to send.</p><pre>${escapeHtml(errorMessage)}</pre>`,
       fromName: config.from_name || `Daily ${config.family_name || 'Schedule'}`,
     });
     console.log(`[newsletter] Failure alert sent to ${alertEmail}`);

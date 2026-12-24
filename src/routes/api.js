@@ -1,10 +1,13 @@
 'use strict';
 
+const crypto  = require('crypto');
 const express = require('express');
 const db      = require('../db/index');
 const { sendDailyNewsletter, buildNewsletterContent } = require('../services/newsletter');
 const { sendIftttEmail } = require('../services/ifttt');
 const { reschedule }          = require('../scheduler');
+const { escapeHtml }          = require('../templates/escape');
+const { TWEMOJI_URL, INLINE_SCRIPTS } = require('../templates/print');
 
 const router = express.Router();
 
@@ -106,6 +109,17 @@ router.post('/schedule', (req, res) => {
   res.json({ ok: true });
 });
 
+// Preview pages share the admin's origin, so the browser is also told which
+// scripts may run: none for email, only the print layout's own for print.
+const PRINT_SCRIPTS = [
+  TWEMOJI_URL,
+  ...INLINE_SCRIPTS.map(code => `'sha256-${crypto.createHash('sha256').update(code).digest('base64')}'`),
+].join(' ');
+
+function previewPolicy(view) {
+  return `script-src ${view === 'print' ? PRINT_SCRIPTS : "'none'"}; object-src 'none'; base-uri 'none'`;
+}
+
 // GET /api/preview — render newsletter HTML/PDF in the browser (no send, no log)
 // ?view=email|print|pdf  ?date=YYYY-MM-DD
 router.get('/preview', async (req, res) => {
@@ -127,9 +141,10 @@ router.get('/preview', async (req, res) => {
       return res.send(pdf.buffer);
     }
 
+    res.set('Content-Security-Policy', previewPolicy(view));
     res.send(view === 'print' ? printHtml : emailHtml);
   } catch (err) {
-    res.status(500).send(`<pre style="font-family:monospace;padding:24px;">Preview error:\n\n${err.message}\n\n${err.stack}</pre>`);
+    res.status(500).send(`<pre style="font-family:monospace;padding:24px;">Preview error:\n\n${escapeHtml(err.message)}\n\n${escapeHtml(err.stack)}</pre>`);
   }
 });
 
