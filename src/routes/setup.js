@@ -453,7 +453,12 @@ router.post('/webhooks', (req, res) => {
 
     if (action === 'save-distribution') {
       db.setConfig('webhook_distribution_url',    webhook_distribution_url    || '');
-      db.setConfig('webhook_distribution_secret', webhook_distribution_secret || '');
+      // The secret is never sent back to the page, so blank means "keep"
+      if (req.body.webhook_distribution_secret_remove === '1') {
+        db.setConfig('webhook_distribution_secret', '');
+      } else if (webhook_distribution_secret) {
+        db.setConfig('webhook_distribution_secret', webhook_distribution_secret);
+      }
     }
 
     if (action === 'save-ifttt') {
@@ -495,7 +500,9 @@ router.post('/storage', (req, res) => {
 
     // Google Drive
     db.setConfig('storage_google_drive_client_id',     storage_google_drive_client_id     || '');
-    db.setConfig('storage_google_drive_client_secret', storage_google_drive_client_secret || '');
+    if (storage_google_drive_client_secret) {
+      db.setConfig('storage_google_drive_client_secret', storage_google_drive_client_secret);
+    }
     db.setConfig('storage_google_drive_folder_id',     storage_google_drive_folder_id     || '');
 
     // S3-compatible

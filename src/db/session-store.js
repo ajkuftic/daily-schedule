@@ -7,6 +7,7 @@
  */
 
 const { Store } = require('express-session');
+const { context, seal, open } = require('./secrets');
 
 const CREATE_TABLE = `
   CREATE TABLE IF NOT EXISTS sessions (
@@ -33,7 +34,7 @@ class BetterSqliteStore extends Store {
     try {
       const row = this.db.prepare('SELECT sess, expired_at FROM sessions WHERE sid = ?').get(sid);
       if (!row || row.expired_at <= Date.now()) return cb(null, null);
-      cb(null, JSON.parse(row.sess));
+      cb(null, JSON.parse(open(row.sess, context.session)));
     } catch (err) { cb(err); }
   }
 
@@ -44,7 +45,7 @@ class BetterSqliteStore extends Store {
       this.db.prepare(`
         INSERT INTO sessions (sid, sess, expired_at) VALUES (?, ?, ?)
         ON CONFLICT(sid) DO UPDATE SET sess = excluded.sess, expired_at = excluded.expired_at
-      `).run(sid, JSON.stringify(session), expiredAt);
+      `).run(sid, seal(JSON.stringify(session), context.session), expiredAt);
       cb(null);
     } catch (err) { cb(err); }
   }

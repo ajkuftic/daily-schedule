@@ -6,12 +6,18 @@ services:
     # Direct HTTP access on port 3000 (no TLS).
     # Remove or comment this ports entry when using the https profile — Caddy
     # will route traffic and the app does not need to be directly reachable.
+    # (Or set APP_PORT=127.0.0.1:3000 to keep it reachable from this machine only.)
     ports:
       - "${APP_PORT:-3000}:3000"
     volumes:
       - ./data:/data
     environment:
-      - SESSION_SECRET=${SESSION_SECRET:-change-me-in-production}
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env, generate one with openssl rand -hex 32}
+      # Set TRUST_PROXY=1 in .env only when a reverse proxy sits in front of the app
+      - TRUST_PROXY=${TRUST_PROXY:-}
+      # Encrypts stored passwords and API keys. Losing it means re-entering them all.
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
+      - ENCRYPTION_KEY_FILE=${ENCRYPTION_KEY_FILE:-}
       - DATA_DIR=/data
       - PORT=3000
     restart: unless-stopped

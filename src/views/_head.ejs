@@ -47,3 +47,6 @@
   </div>
 </nav>
 <main class="main">
+<% if (typeof encryptionOff !== 'undefined' && encryptionOff) { %>
+  <div class="alert alert-error" style="margin-bottom:16px;">Passwords and API keys are stored unencrypted. Set <code>ENCRYPTION_KEY</code> and restart to encrypt them.</div>
+<% } %>

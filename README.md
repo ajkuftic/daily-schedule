@@ -25,6 +25,7 @@ cd daily-schedule
 
 # 2. Create a .env file with a strong session secret
 echo "SESSION_SECRET=$(openssl rand -hex 32)" > .env
+echo "ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
 
 # 3. Start the app
 docker compose up -d
@@ -63,9 +64,19 @@ The app listens on port 3000 by default. Set `PORT` in your environment to chang
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
 | `DATA_DIR` | `./data` | Directory for SQLite databases |
-| `SESSION_SECRET` | `change-me` | Secret for signing session cookies — **change this in production** |
+| `SESSION_SECRET` | none | Secret for signing session cookies. Required in production and by Docker Compose; placeholder values are refused |
+| `ENCRYPTION_KEY` | unset | 64 hex characters that encrypt stored passwords and API keys. `ENCRYPTION_KEY_FILE` can point at a file holding it instead |
+| `TRUST_PROXY` | unset | Set to `1` when one reverse proxy is in front of the app (or list the proxy IPs/subnets). Leave unset for direct access |
 
 All other settings (family name, calendars, email, schedule, API keys) are configured through the web UI and stored in the SQLite database.
+
+## Encrypting stored credentials
+
+Set `ENCRYPTION_KEY` (generate it with `openssl rand -hex 32`) and restart. Existing passwords and API keys are encrypted on that start.
+
+- **Keep a copy of the key somewhere safe.** Without it the app will not start on an encrypted database, and the credentials cannot be recovered.
+- The migration first saves an unencrypted copy of the database as `data/backup-pre-encryption-*.db`. Delete it once you have checked that a test send and your calendars work.
+- Before going back to a version without encryption, stop the app and run `docker compose run --rm daily-schedule npm run decrypt-secrets` (without Docker: `npm run decrypt-secrets`).
 
 ## Setup Walkthrough
 
@@ -128,8 +139,10 @@ The included `docker-compose.yml` has an optional `https` profile that adds a [C
 **Steps:**
 
 ```bash
-# 1. Add your domain to .env
+# 1. Add your domain to .env, trust the proxy, and keep port 3000 off the network
 echo "DOMAIN=daily.example.com" >> .env
+echo "TRUST_PROXY=1" >> .env
+echo "APP_PORT=127.0.0.1:3000" >> .env
 
 # 2. Start with the https profile
 docker compose --profile https up -d
@@ -145,7 +158,7 @@ After enabling HTTPS, update the **App URL** field in the Google OAuth setup pag
 
 If you're running this alongside other services that already have a reverse proxy (nginx, Traefik, another Caddy instance, etc.), **don't use the `https` profile** — your existing proxy is already bound to ports 80 and 443, and a second container trying to claim those ports will fail to start.
 
-Instead, skip the profile and point your existing proxy at the app on port 3000:
+Instead, skip the profile, set `TRUST_PROXY=1` in `.env`, and point your existing proxy at the app on port 3000:
 
 ```
 # Example: Caddyfile snippet for an existing Caddy instance
@@ -173,7 +186,7 @@ networks:
 
 Any machine that can run Docker works. A few things to keep in mind:
 
-- **Session secret**: Set a strong `SESSION_SECRET` in your `.env` — the default `change-me` is not safe.
+- **Session secret**: Set a strong `SESSION_SECRET` in your `.env`. The app refuses to start in production with a missing or placeholder value.
 - **Persistent data**: Make sure the `./data` volume mount (or a named Docker volume) survives container restarts and host reboots.
 - **Google OAuth**: If using Google Calendar or Gmail, set the **App URL** on the Google OAuth setup page to your domain so the redirect URI stays in sync.
 
